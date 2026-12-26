@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Midnight Post</title>
+<meta name="description" content="A New Year letterbox your friends fill. It unlocks at midnight.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,700&family=Figtree:wght@400;600&display=swap">
+<style>
+:root{--night:#0f2a2e;--panel:#17393e;--paper:#f3f6ee;--ink:#14262a;--mint:#9fd8c2;--post:#c8324a;--brass:#e3b54a;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--night);color:var(--paper);font:17px/1.55 Figtree,system-ui,sans-serif}
+main{max-width:620px;margin:auto;padding:24px 18px 60px;text-align:center}
+h1,h2{font-family:Fraunces,Georgia,serif;line-height:1.1;margin:.4em 0}
+h1{font-size:clamp(2.2rem,9vw,3.4rem)} h2{font-size:1.6rem;margin-top:1.8em}
+.brand{color:var(--mint);font-weight:600}
+.box{position:relative;width:240px;height:300px;margin:26px auto;background:var(--post);border-radius:120px 120px 18px 18px;box-shadow:inset -22px 0 #0002,0 18px 30px #0006}
+.slot{position:absolute;top:92px;left:48px;right:48px;height:14px;border-radius:7px;background:var(--ink);border:3px solid var(--brass)}
+.pile{position:absolute;inset:130px 22px 46px;display:flex;flex-wrap:wrap-reverse;align-content:flex-start;justify-content:center;gap:2px;overflow:hidden;font-size:26px}
+.year{position:absolute;bottom:10px;width:100%;font:700 24px Fraunces,serif;color:var(--brass)}
+.clock{font:700 1.5rem Fraunces,serif;color:var(--brass);font-variant-numeric:tabular-nums}
+form,.card{background:var(--panel);border-radius:14px;padding:18px;margin:18px 0;text-align:left}
+label{display:block;font-weight:600;margin:10px 0 4px}
+input,textarea{width:100%;font:inherit;padding:11px;border-radius:8px;border:0;background:var(--paper);color:var(--ink)}
+button{font:600 1rem Figtree,sans-serif;background:var(--brass);color:var(--ink);border:0;border-radius:40px;padding:13px 24px;margin-top:14px;cursor:pointer}
+button:disabled{opacity:.5}
+:focus-visible{outline:3px solid var(--mint);outline-offset:2px}
+.stamps{display:flex;flex-wrap:wrap;gap:8px}
+.stamps button{background:var(--night);margin:0;padding:8px 12px;font-size:1.5rem}
+.stamps button[aria-pressed=true]{background:var(--mint)}
+.letter{background:var(--paper);color:var(--ink);overflow-wrap:anywhere;white-space:pre-wrap}
+.letter a{color:var(--post)}
+.note{color:var(--mint);font-size:.9rem}
+.link{user-select:all;overflow-wrap:anywhere;font-size:.9rem}
+</style>
+</head>
+<body>
+<main>
+<div class="brand">Midnight Post</div>
+<div id="app"></div>
+<p class="note" id="demo" hidden>Demo mode: letters are saved in this browser only. Follow README to connect the database so friends can post to you.</p>
+</main>
+<script>
+// Paste your Supabase project URL and publishable (anon) key here. Never the secret key.
+const SUPABASE_URL = "https://rvqcrhdsqatnimkvyfwm.supabase.co";
+const SUPABASE_KEY = "sb_publishable_TVbklRBxkGGy2_NjnnqX2A__sQAPBjR";
+
+const live = Boolean(SUPABASE_URL && SUPABASE_KEY);
+const STAMPS = ["💌","⭐","🍀","🎉","🫂","🌻","🎵","🥂"];
+const app = document.getElementById("app");
+document.getElementById("demo").hidden = live;
+
+const hex = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
+const load = () => { try { return JSON.parse(localStorage.getItem("mp") || "{}"); } catch { return {}; } };
+const save = d => { try { localStorage.setItem("mp", JSON.stringify(d)); } catch {} };
+
+// Demo backend, used only until the database is connected
+const demo = {
+  create_capsule({p_name, p_opens}) { const d = load(), id = hex(), key = hex(); d[id] = {name:p_name, opens_at:p_opens, key, letters:[]}; save(d); return {id, key}; },
+  get_capsule({p_id}) { const c = load()[p_id]; return c ? {name:c.name, opens_at:c.opens_at, stamps:c.letters.map(l => l.stamp)} : null; },
+  add_letter({p_id, p_sender, p_note, p_stamp, p_song}) { const d = load(), c = d[p_id]; if (!c || Date.now() >= Date.parse(c.opens_at)) throw new Error("This letterbox is closed."); c.letters.push({sender:p_sender, note:p_note, stamp:p_stamp, song:p_song}); save(d); return true; },
+  read_letters({p_id, p_key}) { const c = load()[p_id]; return c && c.key === p_key && Date.now() >= Date.parse(c.opens_at) ? c.letters : []; }
+};
+
+async function api(fn, args) {
+  if (!live) return demo[fn](args);
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {method:"POST", headers:{apikey:SUPABASE_KEY, "Content-Type":"application/json"}, body:JSON.stringify(args)});
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.message || "Something went wrong. Try again.");
+  return data;
+}
+
+// All user text goes through textContent, never innerHTML
+function el(tag, props = {}, ...kids) { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; }
+const box = (stamps, year) => el("div", {className:"box"}, el("div",{className:"slot"}), el("div",{className:"pile"}, ...stamps.map(s => el("span",{textContent:s}))), el("div",{className:"year", textContent:year}));
+const nextNewYear = () => new Date(new Date().getFullYear() + 1, 0, 1);
+const linkTo = hash => location.href.split("#")[0] + "#" + hash;
+let timer;
+
+function share(label, url) {
+  const b = el("button", {type:"button", textContent:"Copy"});
+  b.onclick = () => navigator.clipboard.writeText(url).then(() => b.textContent = "Copied", () => b.textContent = "Select the link and copy it");
+  return el("div", {className:"card"}, el("strong",{textContent:label}), el("div",{className:"link", textContent:url}), b);
+}
+
+function onSubmit(form, work) {
+  const error = el("p", {role:"alert"});
+  form.append(error);
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const b = form.querySelector("[type=submit]"); b.disabled = true; error.textContent = "";
+    try { await work(); } catch (x) { error.textContent = x.message; b.disabled = false; }
+  };
+}
+
+function home() {
+  const name = el("input", {id:"name", required:true, maxLength:40});
+  const form = el("form", {}, el("label",{htmlFor:"name", textContent:"Your name"}), name, el("button",{type:"submit", textContent:"Make my letterbox"}));
+  onSubmit(form, async () => {
+    const who = name.value.trim(); if (!who) throw new Error("Type your name first.");
+    const {id, key} = await api("create_capsule", {p_name:who, p_opens:nextNewYear().toISOString()});
+    location.hash = `own-${id.replaceAll("-","")}-${key}`;
+  });
+  app.replaceChildren(
+    el("h1",{textContent:"Letters that wait for midnight"}),
+    el("p",{textContent:"Make a letterbox and send the link to your friends. They post you notes and songs. You read them on New Year's Day."}),
+    box(STAMPS, nextNewYear().getFullYear()), form,
+    el("h2",{textContent:"How it works"}),
+    el("p",{textContent:"1. Make your letterbox."}),
+    el("p",{textContent:"2. Share your friend link. No app or account needed."}),
+    el("p",{textContent:"3. Open your private link after midnight."}));
+}
+
+function letterForm(id, c) {
+  let stamp = STAMPS[0];
+  const picks = el("div", {className:"stamps"}, ...STAMPS.map((s,i) => {
+    const b = el("button", {type:"button", textContent:s, ariaPressed:String(i === 0)});
+    b.onclick = () => { stamp = s; picks.querySelectorAll("button").forEach(x => x.ariaPressed = String(x === b)); };
+    return b;
+  }));
+  const note = el("textarea", {id:"note", rows:5, required:true, maxLength:1000, placeholder:"A favourite memory, a thank you, a wish..."});
+  const sender = el("input", {id:"sender", maxLength:40});
+  const song = el("input", {id:"song", type:"url", maxLength:300, placeholder:"https://"});
+  const form = el("form", {}, el("label",{htmlFor:"note", textContent:"Your letter"}), note,
+    el("label",{htmlFor:"sender", textContent:"Your name (leave empty to stay anonymous)"}), sender,
+    el("label",{htmlFor:"song", textContent:"A song link (optional)"}), song,
+    el("label",{textContent:"Pick a stamp"}), picks, el("button",{type:"submit", textContent:"Post it"}));
+  onSubmit(form, async () => {
+    if (!note.value.trim()) throw new Error("Write something first.");
+    await api("add_letter", {p_id:id, p_sender:sender.value.trim(), p_note:note.value.trim(), p_stamp:stamp, p_song:song.value.trim()});
+    await route();
+    app.prepend(el("p",{className:"card", role:"status", textContent:`Posted. ${c.name} can read it after midnight.`}));
+  });
+  return form;
+}
+
+async function route() {
+  clearInterval(timer);
+  const own = location.hash.match(/^#own-([0-9a-f]{32})-([0-9a-f]{32})$/);
+  const friend = location.hash.match(/^#to-([0-9a-f]{32})$/);
+  if (!own && !friend) return home();
+  const id = (own || friend)[1];
+  try {
+    const c = await api("get_capsule", {p_id:id});
+    if (!c) return app.replaceChildren(el("h2",{textContent:"Letterbox not found"}), el("p",{textContent:"Check that you copied the whole link."}));
+    const opens = new Date(c.opens_at), open = Date.now() >= opens;
+    const clock = el("div",{className:"clock"});
+    const parts = [el("h1",{textContent: own ? `${c.name}'s letterbox` : `Post a letter to ${c.name}`}), box(c.stamps, opens.getFullYear()), el("p",{textContent:`${c.stamps.length} letter${c.stamps.length === 1 ? "" : "s"} inside`}), clock];
+    if (!open) {
+      const tick = () => {
+        const s = Math.floor((opens - Date.now()) / 1000);
+        if (s <= 0) return route();
+        clock.textContent = `Unlocks in ${Math.floor(s/86400)}d ${Math.floor(s/3600)%24}h ${Math.floor(s/60)%60}m ${s%60}s`;
+      };
+      tick(); timer = setInterval(tick, 1000);
+    }
+    if (own) {
+      parts.push(share("Send this to friends", linkTo("to-" + id)), share("Your private key. Save it and never share it", linkTo(location.hash.slice(1))));
+      if (open) for (const l of await api("read_letters", {p_id:id, p_key:own[2]})) {
+        const card = el("div",{className:"card letter"}, `${l.stamp}  ${l.note}\n\nFrom ${l.sender || "someone secret"}`);
+        if (/^https:\/\//i.test(l.song || "")) card.append("\n", el("a",{href:l.song, target:"_blank", rel:"noopener noreferrer", textContent:"Play their song"}));
+        parts.push(card);
+      }
+    } else {
+      if (!open) parts.push(letterForm(id, c));
+      const mine = el("button",{type:"button", textContent:"Make my own letterbox"});
+      mine.onclick = () => location.hash = "";
+      parts.push(mine);
+    }
+    app.replaceChildren(...parts);
+  } catch (x) {
+    app.replaceChildren(el("h2",{textContent:"Could not load"}), el("p",{textContent:x.message}));
+  }
+}
+addEventListener("hashchange", route);
+route();
+</script>
+</body>
+</html>
